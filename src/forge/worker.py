@@ -45,6 +45,9 @@ def process(job_id):
         if not check({"score": gen["self_confidence"]}):
             print(f"  qa débil para el job {job_id} (score={gen['self_confidence']})")
         update_priors(brief, gen)
+        # GATE HUMANO: el item queda esperando aprobación. El worker autónomo se detiene
+        # acá; NO publica (acción cara/irreversible). Un humano aprueba/rechaza por CLI.
+        _await_approval(gen["item_id"])
         _finish(job_id, "done")
     except Exception as e:
         _handle_failure(job_id, job["attempts"], e)
@@ -62,6 +65,18 @@ def _handle_failure(job_id, attempts, err):
             f"  job {job_id} falló (intento {attempts}/{MAX_ATTEMPTS}); "
             f"reintenta en {delay}s: {err}"
         )
+
+
+def _await_approval(item_id):
+    """Deja el item esperando aprobación humana. El guard `status='new'` lo hace idempotente:
+    un reproceso no revierte un item ya aprobado/publicado a 'pending_approval'."""
+    with connect() as conn:
+        conn.execute(
+            "UPDATE items SET status = 'pending_approval' "
+            "WHERE id = %s AND status = 'new'",
+            (item_id,),
+        )
+        conn.commit()
 
 
 def _finish(job_id, status):
