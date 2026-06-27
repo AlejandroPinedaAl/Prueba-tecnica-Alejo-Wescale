@@ -1,3 +1,4 @@
+import logging
 import signal
 import time
 
@@ -6,15 +7,21 @@ from .queue import claim_job
 from .generate import run_generation
 from .qa import check
 from .learn import update_priors
+from .observability import Counters, LoggingNotifier, get_logger, log_event
 # OJO: publish NO se cablea acá a propósito. Es una acción cara/irreversible (gasta dinero y
 # toca la tienda viva) y requiere aprobación humana. El worker autónomo corre hasta JUSTO
-# antes de publicar y se detiene. El gate human-in-the-loop se implementa en la FASE 3.
+# antes de publicar y se detiene (gate en approval.py / scripts/review.py).
 
 # Tras agotar los intentos, el job va a dead-letter (no se pierde, queda para inspección).
 MAX_ATTEMPTS = 5
 # Backoff exponencial entre reintentos: 2, 4, 8, 16 s ... con tope.
 BACKOFF_BASE_SECONDS = 2
 BACKOFF_CAP_SECONDS = 300
+
+log = get_logger("worker")
+counters = Counters()
+# Notifier enchufable: por defecto "grita" por el log. Reemplazable por Slack/PagerDuty.
+notifier = LoggingNotifier()
 
 # Flag de apagado limpio (lo setea el handler de señal).
 _shutdown = False
@@ -25,7 +32,7 @@ def request_shutdown(signum, frame):
     lo deja terminar y corta el loop en la próxima vuelta, así no quedan jobs huérfanos."""
     global _shutdown
     _shutdown = True
-    print("apagado solicitado: termino el job en curso y salgo")
+    log_event(log, logging.INFO, "worker.shutdown_requested")
 
 
 def _backoff_seconds(attempts: int) -> int:
@@ -33,8 +40,8 @@ def _backoff_seconds(attempts: int) -> int:
 
 
 def process(job_id):
-    """Procesa un job: genera, QA, aprende y cierra. Ante un fallo no lo marca 'done':
-    lo reintenta con backoff o lo manda a dead-letter si agotó los intentos."""
+    """Procesa un job: genera, QA, aprende, deja el item esperando aprobación y cierra.
+    Ante un fallo no lo marca 'done': lo reintenta con backoff o lo manda a dead-letter."""
     with connect() as conn:
         job = conn.execute("SELECT * FROM jobs WHERE id = %s", (job_id,)).fetchone()
         brief = conn.execute(
@@ -43,27 +50,38 @@ def process(job_id):
     try:
         gen = run_generation(brief, job_id)
         if not check({"score": gen["self_confidence"]}):
-            print(f"  qa débil para el job {job_id} (score={gen['self_confidence']})")
+            log_event(log, logging.WARNING, "qa.weak", job_id=job_id, score=gen["self_confidence"])
         update_priors(brief, gen)
-        # GATE HUMANO: el item queda esperando aprobación. El worker autónomo se detiene
-        # acá; NO publica (acción cara/irreversible). Un humano aprueba/rechaza por CLI.
+        # GATE HUMANO: el item queda esperando aprobación. El worker no publica.
         _await_approval(gen["item_id"])
         _finish(job_id, "done")
+        counters.processed += 1
+        log_event(log, logging.INFO, "job.done", job_id=job_id, item_id=gen["item_id"])
     except Exception as e:
         _handle_failure(job_id, job["attempts"], e)
 
 
 def _handle_failure(job_id, attempts, err):
+    counters.failed += 1
     if attempts >= MAX_ATTEMPTS:
         _dead_letter(job_id, err)
-        # TODO(FASE 4): disparar el notifier (ALERT) cuando un job cae a dead-letter.
-        print(f"  job {job_id} -> DEAD-LETTER tras {attempts} intentos: {err}")
+        counters.dead_letter += 1
+        log_event(
+            log, logging.ERROR, "job.dead_letter",
+            job_id=job_id, attempts=attempts, error=str(err),
+        )
+        # El sistema "grita": un job se perdió de forma permanente y alguien debe mirarlo.
+        notifier.alert(
+            f"job {job_id} a dead-letter tras {attempts} intentos",
+            job_id=job_id, error=str(err),
+        )
     else:
         delay = _backoff_seconds(attempts)
         _retry_later(job_id, delay, err)
-        print(
-            f"  job {job_id} falló (intento {attempts}/{MAX_ATTEMPTS}); "
-            f"reintenta en {delay}s: {err}"
+        counters.retried += 1
+        log_event(
+            log, logging.WARNING, "job.retry",
+            job_id=job_id, attempt=attempts, max=MAX_ATTEMPTS, delay_s=delay, error=str(err),
         )
 
 
@@ -112,22 +130,23 @@ def _dead_letter(job_id, err):
 
 def main(poll_interval: float = 1.0):
     """Loop principal del worker. Toma jobs y los procesa hasta que se pide el apagado."""
-    global _shutdown
+    global _shutdown, counters
     _shutdown = False
+    counters = Counters()
     try:
         signal.signal(signal.SIGINT, request_shutdown)
         signal.signal(signal.SIGTERM, request_shutdown)
     except ValueError:
         pass  # fuera del hilo principal (algunos tests): seguimos sin handlers de señal
-    print("worker started")
+    log_event(log, logging.INFO, "worker.started")
     while not _shutdown:
         job_id = claim_job()
         if job_id is None:
             _interruptible_sleep(poll_interval)
             continue
-        print(f"processing job {job_id}")
+        log_event(log, logging.INFO, "job.processing", job_id=job_id)
         process(job_id)
-    print("worker detenido limpio")
+    log_event(log, logging.INFO, "worker.stopped", **counters.as_dict())
 
 
 def _interruptible_sleep(seconds: float):
