@@ -8,7 +8,7 @@ def main():
     dsn = os.environ["DATABASE_URL"]
     with psycopg.connect(dsn, autocommit=True) as conn:
         for f in sorted(glob.glob(str(ROOT / "migrations" / "*.sql"))):
-            conn.execute(Path(f).read_text())
+            conn.execute(Path(f).read_text(encoding="utf-8"))
             print("applied", os.path.basename(f))
 
 if __name__ == "__main__":
