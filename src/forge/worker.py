@@ -49,14 +49,19 @@ def process(job_id):
         ).fetchone()
     try:
         gen = run_generation(brief, job_id)
-        if not check({"score": gen["self_confidence"]}):
+        qa_ok = check({"score": gen["self_confidence"]})
+        if not qa_ok:
             log_event(log, logging.WARNING, "qa.weak", job_id=job_id, score=gen["self_confidence"])
-        update_priors(brief, gen)
+        # APRENDIZAJE: actualizamos los priors con el resultado del QA (señal externa).
+        update_priors(brief["niche"], gen["variant"], qa_ok)
         # GATE HUMANO: el item queda esperando aprobación. El worker no publica.
         _await_approval(gen["item_id"])
         _finish(job_id, "done")
         counters.processed += 1
-        log_event(log, logging.INFO, "job.done", job_id=job_id, item_id=gen["item_id"])
+        log_event(
+            log, logging.INFO, "job.done",
+            job_id=job_id, item_id=gen["item_id"], variant=gen["variant"],
+        )
     except Exception as e:
         _handle_failure(job_id, job["attempts"], e)
 

@@ -11,7 +11,7 @@ from forge.queue import claim_job
 from forge.testkit import enqueue_all
 
 
-def _ok(prompt, model="big"):
+def _ok(prompt, model="big", seed=None):
     return {"content": "diseño", "self_confidence": 0.9, "cost_usd": 0.0}
 
 

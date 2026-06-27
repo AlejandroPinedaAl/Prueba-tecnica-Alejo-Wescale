@@ -25,11 +25,11 @@ def _dejar_un_solo_job():
         conn.commit()
 
 
-def _ok(prompt, model="big"):
+def _ok(prompt, model="big", seed=None):
     return {"content": "contenido", "self_confidence": 0.9, "cost_usd": 0.0}
 
 
-def _boom(prompt, model="big"):
+def _boom(prompt, model="big", seed=None):
     raise RuntimeError("modelo caído")
 
 
