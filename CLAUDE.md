@@ -17,14 +17,18 @@ guarda el item y ajusta unos *priors* (qué está funcionando). Objetivo de la p
 | `queue.py` | tomar el próximo job (`claim_job`) |
 | `generate.py` | llamar al modelo y guardar el `item` |
 | `qa.py` | control de calidad (umbral de score) |
-| `learn.py` | actualizar los `priors` |
-| `worker.py` | orquesta el procesamiento de un job + loop principal |
-| `publish.py` | publicar (⚠️ **gasta dinero / toca la tienda viva**) |
+| `learn.py` | elegir variante (epsilon-greedy) y actualizar `priors` con el resultado del QA |
+| `worker.py` | orquesta el procesamiento de un job + loop principal (resiliencia, gate, logs) |
+| `publish.py` | publicar (⚠️ **gasta dinero / toca la tienda viva**); **gateado**: solo items `approved` |
+| `approval.py` | gate humano: aprobar/rechazar + audit trail |
+| `observability.py` | logging estructurado JSON, contadores y notifier enchufable |
 | `llm_stub.py` | modelo simulado local (falla ~10%, devuelve confianza y costo) |
 | `testkit.py` | helpers de seed/reset/conteo para tests y scripts |
 
-Esquema: `migrations/0001_init.sql` (tablas `briefs`, `jobs`, `items`, `priors`).
-Estados de job: `pending → running → done`.
+Esquema: `migrations/0001_init … 0004_aprendizaje` (tablas `briefs`, `jobs`, `items`,
+`priors` por `(niche, variant)`, `approvals`).
+- Estados de **job**: `pending → running → done` · `dead_letter` (agotó reintentos).
+- Estados de **item**: `new → pending_approval → approved → published` · `rejected`.
 
 ## Comandos
 
@@ -51,6 +55,12 @@ python -m pytest -q                      # test
 python scripts/run_once.py               # once
 python scripts/run_worker.py             # worker
 docker compose down -v                   # reset
+
+# Gate humano (revisión) y observabilidad:
+python scripts/review.py list                              # items pendientes de aprobación
+python scripts/review.py approve <item_id> --by <persona> # aprueba (y publica, simulado)
+python scripts/review.py reject  <item_id> --by <persona> # rechaza
+python scripts/stats.py                                    # conteos + dead-letter
 ```
 
 > Si el `5432` está ocupado por un Postgres nativo de Windows, detené el servicio

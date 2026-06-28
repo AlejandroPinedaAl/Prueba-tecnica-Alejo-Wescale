@@ -26,19 +26,43 @@ posible por sobre una arquitectura perfecta.
 ```bash
 make setup   # postgres + dependencias + migraciones
 make seed    # carga los briefs y encola un job por cada uno
-make worker  # corre un worker (Ctrl-C para detener)
+make worker  # corre un worker autónomo (Ctrl-C para detener; corta limpio)
 make once    # procesa un solo job
-make test    # corre los tests (hoy están en verde)
+make test    # corre los tests (en verde)
 make reset   # baja todo
 ```
 Necesitas Docker y Python 3.10+. El modelo es un *stub* local (`src/forge/llm_stub.py`),
 así que no hay API keys ni costos.
 
+**En Windows (PowerShell) no hay `make`**: los equivalentes directos están en `CLAUDE.md`.
+
+### Gate de aprobación humana
+El worker autónomo corre hasta JUSTO antes de publicar (acción cara/irreversible) y se detiene:
+deja los items en `pending_approval`. Un humano decide:
+```bash
+python scripts/review.py list                                  # qué espera aprobación
+python scripts/review.py approve <item_id> --by <persona>      # aprueba (y publica, simulado)
+python scripts/review.py reject  <item_id> --by <persona>      # rechaza
+```
+
+### Observabilidad
+```bash
+python scripts/stats.py    # conteos por estado de jobs/items + registro de la dead-letter
+```
+El worker emite logs estructurados en JSON y "grita" (ALERT) cuando un job cae a dead-letter.
+
 ## Qué hay acá
 ```
-src/forge/        el pipeline (db, queue, generate, qa, learn, worker, publish)
-migrations/       el esquema (0001_init.sql)
+src/forge/        el pipeline (db, queue, generate, qa, learn, worker, publish,
+                  approval, observability, llm_stub)
+migrations/       el esquema (0001_init … 0004_aprendizaje)
 seed/             briefs de ejemplo
-scripts/          migrate, enqueue, run_worker, run_once
-tests/            smoke test
+scripts/          migrate, enqueue, run_worker, run_once, review, stats
+tests/            smoke + resiliencia + gate humano + observabilidad + aprendizaje
 ```
+
+## Documentos
+- `ANALYSIS.md` — estado inicial, gaps y plan por fases.
+- `DESIGN.md` — qué se construyó y qué se decidió NO construir (y por qué).
+- `GIT.md` — estrategia de branching, convención de commits y plan de PR.
+- `CLAUDE.md` — memoria de proyecto / guía para desarrollo asistido por IA.
