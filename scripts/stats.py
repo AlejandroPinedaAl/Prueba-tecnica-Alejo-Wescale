@@ -3,6 +3,13 @@
 Uso:
     python scripts/stats.py
 """
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # salida correcta en consolas cp1252 (Windows)
+except Exception:
+    pass
+
 from forge.db import connect
 
 

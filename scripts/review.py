@@ -8,6 +8,12 @@ Uso:
 Aprobar publica el item (en la prueba, simulado sin costo). Nada se publica sin pasar por acá.
 """
 import argparse
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # salida correcta en consolas cp1252 (Windows)
+except Exception:
+    pass
 
 from forge import approval
 from forge.publish import publish
